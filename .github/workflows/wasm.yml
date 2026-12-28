@@ -48,19 +48,18 @@ jobs:
           path: release-tools
           persist-credentials: false
       - name: Fetch runtime overrides
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: darwinia
-          path: overrides
+        run: git clone --depth 1 --branch darwinia --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" overrides
       - name: Build runtime override
         working-directory: overrides
         run: python3 ../release-tools/.github/wasm.py "$TAG" darwinia "${{ matrix.features }}"
       - name: Push
         working-directory: overrides
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.email "action@github.com"
           git config user.name "GitHub Action"
           git add "wasm/${{ matrix.features }}"
           git commit -m "Release $TAG"
           git pull --rebase origin darwinia
-          git push origin darwinia
+          git -c credential.helper='!gh auth git-credential' push origin darwinia

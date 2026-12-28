@@ -38,9 +38,19 @@ jobs:
             --pattern darwinia-x86_64-linux-gnu.tar.zst
           test -s darwinia-x86_64-linux-gnu.tar.bz2
           test -s darwinia-x86_64-linux-gnu.tar.zst
-          if ! gh release view "darwinia-$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
-            gh release create "darwinia-$TAG" --repo "$GITHUB_REPOSITORY" --target darwinia \
-              --title "darwinia-$TAG" --notes "Darwinia $TAG" darwinia-x86_64-linux-gnu.tar.*
+          mirror="darwinia-$TAG"
+          if ! release=$(gh release view "$mirror" --repo "$GITHUB_REPOSITORY" --json isDraft,assets); then
+            gh release create "$mirror" --repo "$GITHUB_REPOSITORY" --target darwinia \
+              --title "$mirror" --notes "Darwinia $TAG" --draft
+            release=$(gh release view "$mirror" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)
+          fi
+          for archive in darwinia-x86_64-linux-gnu.tar.{bz2,zst}; do
+            if ! jq -e --arg name "$archive" 'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$release" >/dev/null; then
+              gh release upload "$mirror" --repo "$GITHUB_REPOSITORY" "$archive" --clobber
+            fi
+          done
+          if jq -e '.isDraft' <<< "$release" >/dev/null; then
+            gh release edit "$mirror" --repo "$GITHUB_REPOSITORY" --draft=false
           fi
 
   build-tracing:
