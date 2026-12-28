@@ -4,18 +4,30 @@ on:
     - cron: "0 * * * *"
   workflow_dispatch:
 
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  OCVW_LINK: https://github.com/darwinia-network/darwinia-release/releases/download/v0.8.4/ocvw.zst
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   watch:
     runs-on: ubuntu-latest
     steps:
-      - name: Install ocvw
+      - name: Release Darwinia after the runtime upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -L ${{ env.OCVW_LINK }} | zstd -o ocvw -d
-          sudo mv ocvw /usr/bin
-          sudo chmod u+x /usr/bin/ocvw
-      - name: Watch
-        run: ocvw
+          tag=$(gh release view --repo darwinia-network/darwinia --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-([0-9]+))?$ ]]
+          expected=$((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} * 10 + 10#${BASH_REMATCH[5]:-0}))
+          if gh release view "darwinia-$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Already released darwinia-$tag"
+            exit 0
+          fi
+          runtime=$(curl -fsS --retry 3 --max-time 30 https://rpc.darwinia.network \
+            -H 'Content-Type: application/json' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"state_getRuntimeVersion","params":[]}')
+          actual=$(jq -er '.result.specVersion | numbers' <<< "$runtime")
+          echo "Darwinia $tag expects spec $expected; chain reports $actual"
+          if [[ "$actual" == "$expected" ]]; then
+            gh workflow run node.yml --repo "$GITHUB_REPOSITORY" --ref main -f network=darwinia -f "tag=$tag"
+          fi

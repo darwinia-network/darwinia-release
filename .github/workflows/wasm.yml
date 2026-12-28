@@ -3,92 +3,64 @@ on:
   workflow_dispatch:
     inputs:
       network:
-        description: "Network"
+        description: Network
         required: true
         type: choice
-        options:
-          - mainnet
-          - testnet
+        options: [mainnet]
       tag:
-        description: "Release tag"
+        description: Release tag
+        required: true
         type: string
 
+permissions:
+  contents: write
+
 env:
-  MATERIAL_LINK: https://raw.githubusercontent.com/darwinia-network/darwinia-releases/main/.github
-  PYTHON_VERSION: 3.12
+  TAG: ${{ inputs.tag }}
   RUNTIME_OVERRIDES_LINK: https://github.com/darwinia-network/runtime-override/releases/download/v0.5.4/rtor.tar.zst
 
 jobs:
   mainnet:
-    name: Release WASM mainnet
     runs-on: ubuntu-latest
-    if: github.event.inputs.network == 'mainnet'
     strategy:
       matrix:
-        network: [darwinia]
         features: [evm-tracing, force-debug]
     steps:
+      - name: Validate release
+        env:
+          NETWORK: ${{ inputs.network }}
+        run: |
+          [[ "$NETWORK" == mainnet ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
       - name: Setup build environment
         run: sudo apt update -y && sudo apt install --no-install-recommends -y protobuf-compiler
-      - name: Install Python ${{ env.PYTHON_VERSION }}
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install runtime-override ${{ env.RUNTIME_OVERRIDES_VERSION }}
+          python-version: '3.12'
+      - name: Install runtime-override
         run: |
-          curl -L ${{ env.RUNTIME_OVERRIDES_LINK }} | tar --zst -xv
-          sudo mv rtor /usr/bin
-          sudo chmod u+x /usr/bin/rtor
-      - name: Fetch latest code
-        uses: actions/checkout@v3
+          curl -fsSL --retry 3 "$RUNTIME_OVERRIDES_LINK" -o rtor.tar.zst
+          tar --zstd -xf rtor.tar.zst
+          sudo install rtor /usr/local/bin/rtor
+      - name: Fetch release helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.network }}
-      - name: Run
-        run: |
-          curl -o ../wasm.py ${{ env.MATERIAL_LINK }}/wasm.py
-          python3 ../wasm.py ${{ github.event.inputs.tag }} ${{ matrix.network }} ${{ matrix.features }}
+          path: release-tools
+          persist-credentials: false
+      - name: Fetch runtime overrides
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: darwinia
+          path: overrides
+      - name: Build runtime override
+        working-directory: overrides
+        run: python3 ../release-tools/.github/wasm.py "$TAG" darwinia "${{ matrix.features }}"
       - name: Push
+        working-directory: overrides
         run: |
-          git config --global user.email "action@github.com"
-          git config --global user.name "GitHub Action"
-          git add .
-          git commit -am "Release \`${{ github.event.inputs.tag }}\`"
-          git pull --rebase origin ${{ matrix.network }}
-          git push origin ${{ matrix.network }}
-
-  testnet:
-    name: Release WASM testnet
-    runs-on: ubuntu-latest
-    if: github.event.inputs.network == 'testnet'
-    strategy:
-      matrix:
-        network: [koi]
-        features: [evm-tracing, force-debug]
-    steps:
-      - name: Setup build environment
-        run: sudo apt update -y && sudo apt install --no-install-recommends -y protobuf-compiler
-      - name: Install Python ${{ env.PYTHON_VERSION }}
-        uses: actions/setup-python@v4
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install runtime-override ${{ env.RUNTIME_OVERRIDES_VERSION }}
-        run: |
-          curl -L ${{ env.RUNTIME_OVERRIDES_LINK }} | tar --zst -xv
-          sudo mv rtor /usr/bin
-          sudo chmod u+x /usr/bin/rtor
-      - name: Fetch latest code
-        uses: actions/checkout@v3
-        with:
-          ref: ${{ matrix.network }}
-      - name: Run
-        run: |
-          curl -o ../wasm.py ${{ env.MATERIAL_LINK }}/wasm.py
-          python3 ../wasm.py ${{ github.event.inputs.tag }} ${{ matrix.network }} ${{ matrix.features }}
-      - name: Push
-        run: |
-          git config --global user.email "action@github.com"
-          git config --global user.name "GitHub Action"
-          git add .
-          git commit -am "Release \`${{ github.event.inputs.tag }}\`"
-          git pull --rebase origin ${{ matrix.network }}
-          git push origin ${{ matrix.network }}
+          git config user.email "action@github.com"
+          git config user.name "GitHub Action"
+          git add "wasm/${{ matrix.features }}"
+          git commit -m "Release $TAG"
+          git pull --rebase origin darwinia
+          git push origin darwinia
